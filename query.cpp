@@ -50,16 +50,16 @@ QString GetRichUEStringFromStream(QDataStream &stream)
     bool inColor = false;
     for (int i = 0; i < size; ++i)
     {
-        if (ret[i] == 0x1B && ((i + 3) < size))
+        if (ret.at(i) == 0x1B && ((i + 3) < size))
         {
             if (inColor)
             {
                 res += "</font>";
             }
 
-            unsigned char r = ret[i+1];
-            unsigned char g = ret[i+2];
-            unsigned char b = ret[i+3];
+            unsigned char r = ret.at(i+1);
+            unsigned char g = ret.at(i+2);
+            unsigned char b = ret.at(i+3);
             res += QString("<font color=\"%1\">").arg(
                 QColor::fromRgb(r, g, b).name()
                 ).toStdString();
@@ -69,7 +69,7 @@ QString GetRichUEStringFromStream(QDataStream &stream)
         }
         else
         {
-            res += ret[i];
+            res += ret.at(i);
         }
     }
 
