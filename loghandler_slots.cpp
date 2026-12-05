@@ -123,7 +123,7 @@ void MainWindow::parseLogLine(QString line, ServerInfo *info)
             }
             else
             {
-               chatLine = QString("&lt;%1&gt;&lt;%1&gt; : %2<br>").arg(captures.at(3), captures.at(6));
+               chatLine = QString("&lt;%1&gt;&lt;%1&gt; : %2<br>").arg(captures.at(3).toHtmlEscaped(), captures.at(6).toHtmlEscaped());
             }
 
             if(info == currentInfo)
@@ -168,7 +168,10 @@ void MainWindow::sendChat()
     ServerTableIndexItem *item = this->GetServerTableIndexItem(this->ui->browserTable->currentRow());
     ServerInfo *info = item->GetServerInfo();
 
-    if(info && (info->rcon == NULL || !info->rcon->isAuthed))
+    if(!info)
+        return;
+
+    if(info->rcon == NULL || !info->rcon->isAuthed)
     {
         QMessageBox message(this);
         message.setText("Please authenticate first.");

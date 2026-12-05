@@ -119,7 +119,20 @@ void LogHandler::socketDisconnected()
 
 void LogHandler::socketReadyRead()
 {
-    QByteArray datagram(this->logsocket->pendingDatagramSize(), Qt::Uninitialized);
+    // readyRead is not re-emitted for datagrams that were already queued, drain them all.
+    while(this->logsocket->hasPendingDatagrams())
+    {
+        this->readDatagram();
+    }
+}
+
+void LogHandler::readDatagram()
+{
+    qint64 pendingSize = this->logsocket->pendingDatagramSize();
+    if(pendingSize < 0)
+        pendingSize = 0;
+
+    QByteArray datagram(pendingSize, Qt::Uninitialized);
 
     QHostAddress sender;
     quint16 senderPort;
@@ -276,7 +289,17 @@ void Worker::setupUPnP(LogHandler *logger)
     UPNPUrls urls;
     IGDdatas data;
 
-    UPNP_GetValidIGD(devlist, &urls, &data, lanaddress, sizeof(lanaddress));
+    // urls/data are only filled in when an IGD was found, don't touch them otherwise.
+    if(UPNP_GetValidIGD(devlist, &urls, &data, lanaddress, sizeof(lanaddress)) == 0)
+    {
+        freeUPNPDevlist(devlist);
+#ifdef WIN32
+        WSACleanup();
+#endif
+        emit UPnPReady();
+        this->currentThread()->quit();
+        return;
+    }
 
     logger->setInternalIP(QString(lanaddress));
 
@@ -285,6 +308,7 @@ void Worker::setupUPnP(LogHandler *logger)
 
     if(nResult != UPNPCOMMAND_SUCCESS)
     {
+        FreeUPNPUrls(&urls);
         freeUPNPDevlist(devlist);
 #ifdef WIN32
         WSACleanup();
@@ -297,6 +321,8 @@ void Worker::setupUPnP(LogHandler *logger)
     logger->setExternalIP(QString(externalIPAddress));
 
     nResult = UPNP_AddPortMapping(urls.controlURL, data.first.servicetype,  logger->szPort.toLatin1().data(), logger->szPort.toLatin1().data(), lanaddress, "Source Admin Tool", "UDP", 0, "0");
+
+    FreeUPNPUrls(&urls);
 
     if(nResult != UPNPCOMMAND_SUCCESS)
     {
