@@ -10,6 +10,9 @@
 #define RCON_EXEC_COMMAND 2
 #define RCON_EXEC_RESPONSE 0
 
+// Upper bound for a single RCON packet we are willing to buffer.
+#define RCON_MAX_PACKET_SIZE (1024*1024)
+
 enum QueuedCommandType
 {
     GetLogCommand, //Runs command without history, adds a log listener.
@@ -60,7 +63,10 @@ private slots:
 private:
     QTcpSocket *socket;
     ServerInfo *server;
-    qint32 responseSize;
+    // Parser state for the packet currently being received (per connection).
+    qint32 packetSize;
+    qint32 packetId;
+    qint32 packetType;
 };
 
 #endif // RCON_H

@@ -7,103 +7,78 @@ const qint32 k_nAppIDTheShip = 2400;
 const qint32 k_nAppIDKillingFloor = 1250;
 const qint32 k_nAppIDKillingFloor2 = 232090;
 
-QString GetStringFromStream(QDataStream &stream)
+// Reads a null terminated string from the stream. Returns false and restores the
+// stream position if no terminator was found.
+static bool ReadCStringFromStream(QDataStream &stream, QByteArray &out)
 {
     qint64 pos = stream.device()->pos();
-    qint64 bytes = stream.device()->bytesAvailable();
+    out.clear();
 
-    do
+    char byte;
+    while(stream.readRawData(&byte, 1) == 1)
     {
-        qint8 byte;
-        stream >> byte;
-
         if(byte == 0x00)
-        {
-            qint64 size = bytes - stream.device()->bytesAvailable();
+            return true;
 
-            char *ret = new char[size];
+        out.append(byte);
+    }
 
-            stream.device()->reset();
-            stream.skipRawData(pos);
+    stream.device()->seek(pos);
+    out.clear();
+    return false;
+}
 
-            stream.readRawData(ret, size);
+QString GetStringFromStream(QDataStream &stream)
+{
+    QByteArray bytes;
 
-            QString res = QString(ret);
-            delete [] ret;
-            return res;
-        }
+    if(!ReadCStringFromStream(stream, bytes))
+        return QString();
 
-    }while(stream.device()->bytesAvailable() > 0);
-
-    stream.device()->reset();
-    stream.skipRawData(pos);
-
-    return NULL;
+    return QString::fromUtf8(bytes);
 }
 
 QString GetRichUEStringFromStream(QDataStream &stream)
 {
-    qint64 pos = stream.device()->pos();
-    qint64 bytes = stream.device()->bytesAvailable();
+    QByteArray ret;
 
-    do
+    if(!ReadCStringFromStream(stream, ret))
+        return QString();
+
+    const int size = ret.size();
+    std::string res;
+    bool inColor = false;
+    for (int i = 0; i < size; ++i)
     {
-        qint8 byte;
-        stream >> byte;
-
-        if(byte == 0x00)
+        if (ret[i] == 0x1B && ((i + 3) < size))
         {
-            qint64 size = bytes - stream.device()->bytesAvailable();
-
-            char *ret = new char[size];
-
-            stream.device()->reset();
-            stream.skipRawData(pos);
-
-            stream.readRawData(ret, size);
-
-            std::string res;
-            bool inColor = false;
-            for (size_t i = 0; i < size; ++i)
-            {
-                if (ret[i] == 0x1B && ((i + 3) < size))
-                {
-                    if (inColor)
-                    {
-                        res += "</font>";
-                    }
-
-                    unsigned char r = ret[i+1];
-                    unsigned char g = ret[i+2];
-                    unsigned char b = ret[i+3];
-                    res += QString("<font color=\"%1\">").arg(
-                        QColor::fromRgb(r, g, b).name()
-                        ).toStdString();
-
-                    i += 3;
-                }
-                else
-                {
-                    res += ret[i];
-                }
-            }
-
             if (inColor)
             {
                 res += "</font>";
             }
 
-            delete [] ret;
+            unsigned char r = ret[i+1];
+            unsigned char g = ret[i+2];
+            unsigned char b = ret[i+3];
+            res += QString("<font color=\"%1\">").arg(
+                QColor::fromRgb(r, g, b).name()
+                ).toStdString();
+            inColor = true;
 
-            return QString::fromLatin1(res.c_str());
+            i += 3;
         }
+        else
+        {
+            res += ret[i];
+        }
+    }
 
-    }while(stream.device()->bytesAvailable() > 0);
+    if (inColor)
+    {
+        res += "</font>";
+    }
 
-    stream.device()->reset();
-    stream.skipRawData(pos);
-
-    return NULL;
+    return QString::fromLatin1(res.c_str());
 }
 
 QByteArray SendUDPQuery(QByteArray query, QHostAddress host, quint16 port)
@@ -172,39 +147,51 @@ QByteArray SendUDPQuery(QByteArray query, QHostAddress host, quint16 port)
 
                             reply.append(response.device()->read(response.device()->size()));
 
+                            bool complete = true;
+
                             do
                             {
-                                if(socket.isValid())
+                                // The server sends all split packets on its own, wait for the
+                                // next one instead of re-sending the query. Give up on timeout
+                                // so a lost packet can't hang the worker thread forever.
+                                if(!socket.hasPendingDatagrams() && !socket.waitForReadyRead(QUERY_TIMEOUT))
                                 {
-                                    if(socket.write(query) != -1 && socket.waitForReadyRead(QUERY_TIMEOUT))
-                                    {
-                                        QByteArray replyTemp;
-                                        replyTemp.resize(socket.pendingDatagramSize());
-                                        socket.readDatagram(replyTemp.data(), replyTemp.size());
-
-                                        QDataStream tempStream(replyTemp);
-                                        tempStream.setByteOrder(QDataStream::LittleEndian);
-
-                                        tempStream >> header;
-
-                                        qint32 tempId;
-                                        tempStream >> tempId;
-
-                                        if(header != -2 || id != tempId)
-                                            break;
-
-                                        tempStream.skipRawData(sizeof(qint8));
-
-                                        tempStream >> packetNum;
-                                        tempStream.skipRawData(skip);
-
-                                        reply.append(tempStream.device()->read(tempStream.device()->size()));
-                                    }
+                                    complete = false;
+                                    break;
                                 }
+
+                                QByteArray replyTemp;
+                                replyTemp.resize(socket.pendingDatagramSize());
+                                socket.readDatagram(replyTemp.data(), replyTemp.size());
+
+                                QDataStream tempStream(replyTemp);
+                                tempStream.setByteOrder(QDataStream::LittleEndian);
+
+                                tempStream >> header;
+
+                                qint32 tempId;
+                                tempStream >> tempId;
+
+                                if(header != -2 || id != tempId)
+                                {
+                                    complete = false;
+                                    break;
+                                }
+
+                                tempStream.skipRawData(sizeof(qint8));
+
+                                tempStream >> packetNum;
+                                tempStream.skipRawData(skip);
+
+                                reply.append(tempStream.device()->read(tempStream.device()->size()));
 
                             }while(packetNum != total-1);
 
                             socket.close();
+
+                            if(!complete)
+                                return QByteArray();
+
                             return reply;
                         }
                     }
