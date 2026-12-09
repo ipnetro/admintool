@@ -26,6 +26,7 @@ public:
 private:
     void findLocalAddress();
     void createSocket();
+    void readDatagram();
 
 signals:
     void setupUPnP(LogHandler *);
